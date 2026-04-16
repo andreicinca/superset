@@ -16,13 +16,64 @@
 # under the License.
 from __future__ import annotations
 
+import logging
 import os
+import re
 from typing import TYPE_CHECKING
 
 from flask_babel import lazy_gettext as _
 
 from superset.errors import SupersetError, SupersetErrorType
 from superset.exceptions import SupersetException
+
+logger = logging.getLogger(__name__)
+
+# Patterns that indicate sensitive metadata in error messages
+_SENSITIVE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    # Database connection URIs (e.g. postgresql://user:pass@host:5432/db)
+    (
+        re.compile(
+            r"[a-zA-Z][a-zA-Z0-9+\-.]*://[^\s'\"]+",
+            re.IGNORECASE,
+        ),
+        "[CONNECTION_STRING_REDACTED]",
+    ),
+    # Absolute file paths (Unix and Windows)
+    (
+        re.compile(
+            r"(?:/[a-zA-Z0-9_.\-]+){2,}\.py[a-z]?(?:\b|$)"
+            r"|[A-Z]:\\(?:[a-zA-Z0-9_.\-]+\\){1,}[a-zA-Z0-9_.\-]+",
+        ),
+        "[PATH_REDACTED]",
+    ),
+    # Python traceback file references (File "...", line N)
+    (
+        re.compile(r'File "[^"]+",\s*line\s*\d+'),
+        "[TRACEBACK_REDACTED]",
+    ),
+    # Host:port patterns (e.g. my-db-host.internal:5432)
+    (
+        re.compile(
+            r"\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+"
+            r"[a-zA-Z]{2,}:\d{2,5}\b",
+        ),
+        "[HOST_REDACTED]",
+    ),
+]
+
+
+def sanitize_error_message(message: str) -> str:
+    """Strip sensitive metadata from database error messages.
+
+    Removes connection strings, file paths, traceback references, and
+    host:port pairs so that raw SQLAlchemy / database-driver exceptions
+    do not leak infrastructure details to end users.
+    """
+    sanitized = message
+    for pattern, replacement in _SENSITIVE_PATTERNS:
+        sanitized = pattern.sub(replacement, sanitized)
+    return sanitized
+
 
 if TYPE_CHECKING:
     from superset.sqllab.sqllab_execution_context import SqlJsonExecutionContext
@@ -78,11 +129,15 @@ class SqlLabException(SupersetException):
         if reason_message is not None:
             return f": {reason_message}"
         if exception is not None:
+            raw_msg: str
             if hasattr(exception, "get_message"):
-                return f": {exception.get_message()}"
-            if hasattr(exception, "message"):
-                return f": {exception.message}"
-            return f": {str(exception)}"
+                raw_msg = exception.get_message()
+            elif hasattr(exception, "message"):
+                raw_msg = exception.message
+            else:
+                raw_msg = str(exception)
+            logger.warning("SQL Lab error (pre-sanitization): %s", raw_msg)
+            return f": {sanitize_error_message(raw_msg)}"
         return ""
 
 
