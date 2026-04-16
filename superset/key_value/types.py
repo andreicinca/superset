@@ -16,7 +16,9 @@
 # under the License.
 from __future__ import annotations
 
+import io
 import json
+import logging
 import pickle
 from abc import ABC, abstractmethod
 from typing import Any, TypedDict, Union
@@ -77,12 +79,45 @@ class JsonKeyValueCodec(KeyValueCodec):
             raise KeyValueCodecDecodeException(str(ex)) from ex
 
 
+_PICKLE_SAFE_MODULES = frozenset(
+    {
+        "builtins",
+        "collections",
+        "datetime",
+        "decimal",
+        "fractions",
+        "numbers",
+    }
+)
+
+logger = logging.getLogger(__name__)
+
+
+class _RestrictedUnpickler(pickle.Unpickler):
+    """Unpickler that only allows safe built-in types.
+
+    Prevents arbitrary code execution by rejecting any module/class
+    outside a small allowlist of standard-library data types.
+    """
+
+    def find_class(self, module: str, name: str) -> type:
+        if module not in _PICKLE_SAFE_MODULES:
+            raise pickle.UnpicklingError(
+                f"Unpickling class {module}.{name} is not allowed"
+            )
+        return super().find_class(module, name)
+
+
 class PickleKeyValueCodec(KeyValueCodec):
     def encode(self, value: dict[Any, Any]) -> bytes:
+        logger.warning(
+            "PickleKeyValueCodec is deprecated due to security concerns. "
+            "Migrate to JsonKeyValueCodec."
+        )
         return pickle.dumps(value)
 
     def decode(self, value: bytes) -> dict[Any, Any]:
-        return pickle.loads(value)  # noqa: S301
+        return _RestrictedUnpickler(io.BytesIO(value)).load()
 
 
 class MarshmallowKeyValueCodec(JsonKeyValueCodec):
