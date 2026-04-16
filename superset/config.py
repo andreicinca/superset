@@ -1776,9 +1776,12 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "table_to_xml_and_xmlschema",
         "query_to_xml_and_xmlschema",
         "table_to_xmlschema",
+        # File stat function
+        "pg_stat_file",
         # Other potentially dangerous functions
         "pg_sleep",
         "pg_terminate_backend",
+        "pg_cancel_backend",
     },
     # MySQL functions and variables that could reveal sensitive information
     "mysql": {

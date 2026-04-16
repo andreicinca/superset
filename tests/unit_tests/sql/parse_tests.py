@@ -2962,6 +2962,37 @@ def test_check_functions_present(sql: str, engine: str, expected: bool) -> None:
 @pytest.mark.parametrize(
     "sql, engine, expected",
     [
+        ("SELECT pg_stat_file('/etc/passwd')", "postgresql", True),
+        ("SELECT PG_STAT_FILE('/etc/passwd')", "postgresql", True),
+        ("SELECT pg_cancel_backend(1234)", "postgresql", True),
+        ("SELECT PG_CANCEL_BACKEND(1234)", "postgresql", True),
+        ("SELECT pg_read_file('/etc/passwd')", "postgresql", True),
+        ("SELECT pg_read_binary_file('/etc/passwd')", "postgresql", True),
+        ("SELECT pg_ls_dir('/tmp')", "postgresql", True),
+        ("SELECT pg_terminate_backend(1234)", "postgresql", True),
+        ("SELECT 1", "postgresql", False),
+    ],
+)
+def test_check_pg_dangerous_functions_present(
+    sql: str, engine: str, expected: bool
+) -> None:
+    """
+    Check that dangerous PostgreSQL functions are detected by `check_functions_present`.
+    """
+    functions = {
+        "pg_read_file",
+        "pg_read_binary_file",
+        "pg_ls_dir",
+        "pg_stat_file",
+        "pg_terminate_backend",
+        "pg_cancel_backend",
+    }
+    assert SQLScript(sql, engine).check_functions_present(functions) == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
         ("SELECT * FROM my_table", "postgresql", False),
         ("SELECT * FROM pg_stat_activity", "postgresql", True),
         ("SELECT * FROM PG_STAT_ACTIVITY", "postgresql", True),
