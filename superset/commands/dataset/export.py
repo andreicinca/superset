@@ -22,10 +22,15 @@ from typing import Callable
 
 import yaml
 
+from superset import security_manager
 from superset.commands.export.models import ExportModelsCommand
 from superset.connectors.sqla.models import SqlaTable
-from superset.commands.dataset.exceptions import DatasetNotFoundError
+from superset.commands.dataset.exceptions import (
+    DatasetForbiddenError,
+    DatasetNotFoundError,
+)
 from superset.daos.dataset import DatasetDAO
+from superset.exceptions import SupersetSecurityException
 from superset.utils.dict_import_export import EXPORT_VERSION
 from superset.utils.file import get_filename
 from superset.utils.ssh_tunnel import mask_password_info
@@ -39,6 +44,16 @@ JSON_KEYS = {"params", "template_params", "extra"}
 class ExportDatasetsCommand(ExportModelsCommand):
     dao = DatasetDAO
     not_found = DatasetNotFoundError
+
+    def validate(self) -> None:
+        super().validate()
+        # Verify the user has datasource access to each requested dataset
+        if not security_manager.can_access_all_datasources():
+            for model in self._models:
+                try:
+                    security_manager.raise_for_access(datasource=model)
+                except SupersetSecurityException as ex:
+                    raise DatasetForbiddenError() from ex
 
     @staticmethod
     def _file_name(model: SqlaTable) -> str:

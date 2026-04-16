@@ -16,8 +16,10 @@
 # under the License.
 # pylint: disable=import-outside-toplevel, unused-argument, unused-import
 
+from unittest.mock import MagicMock, patch
 from uuid import UUID
 
+import pytest
 from sqlalchemy.orm.session import Session
 
 from superset import db
@@ -304,3 +306,113 @@ version: 1.0.0
 """,
         ),
     ]
+
+
+@patch("superset.commands.dataset.export.security_manager")
+def test_export_validate_access_denied(mock_sm: MagicMock, session: Session) -> None:
+    """
+    Test that ExportDatasetsCommand.validate() raises DatasetForbiddenError
+    when the user does not have access to the requested datasets.
+    """
+    from superset.commands.dataset.exceptions import DatasetForbiddenError
+    from superset.commands.dataset.export import ExportDatasetsCommand
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+    from superset.exceptions import SupersetSecurityException
+    from superset.models.core import Database
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+
+    sqla_table = SqlaTable(
+        table_name="my_table",
+        database=database,
+    )
+    db.session.add(sqla_table)
+    db.session.flush()
+
+    mock_sm.can_access_all_datasources.return_value = False
+    mock_sm.raise_for_access.side_effect = SupersetSecurityException(
+        SupersetError(
+            message="You don't have access to this dataset.",
+            error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    )
+
+    command = ExportDatasetsCommand([sqla_table.id])
+
+    with pytest.raises(DatasetForbiddenError):
+        command.run()
+
+
+@patch("superset.commands.dataset.export.security_manager")
+def test_export_validate_access_granted(mock_sm: MagicMock, session: Session) -> None:
+    """
+    Test that ExportDatasetsCommand.validate() succeeds when the user
+    has access to the requested datasets.
+    """
+    from superset.commands.dataset.export import ExportDatasetsCommand
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+
+    sqla_table = SqlaTable(
+        table_name="my_table",
+        database=database,
+    )
+    db.session.add(sqla_table)
+    db.session.flush()
+
+    mock_sm.can_access_all_datasources.return_value = False
+    mock_sm.raise_for_access.return_value = None
+
+    command = ExportDatasetsCommand([sqla_table.id])
+    # Should not raise - export succeeds
+    result = list(command.run())
+    assert len(result) > 0
+
+
+@patch("superset.commands.dataset.export.security_manager")
+def test_export_validate_admin_skips_access_check(
+    mock_sm: MagicMock, session: Session
+) -> None:
+    """
+    Test that ExportDatasetsCommand.validate() skips per-dataset access
+    checks when the user can access all datasources (e.g. admin).
+    """
+    from superset.commands.dataset.export import ExportDatasetsCommand
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+
+    sqla_table = SqlaTable(
+        table_name="my_table",
+        database=database,
+    )
+    db.session.add(sqla_table)
+    db.session.flush()
+
+    mock_sm.can_access_all_datasources.return_value = True
+
+    command = ExportDatasetsCommand([sqla_table.id])
+    result = list(command.run())
+    assert len(result) > 0
+    # raise_for_access should never be called for admin users
+    mock_sm.raise_for_access.assert_not_called()
